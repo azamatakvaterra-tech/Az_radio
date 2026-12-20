@@ -1,0 +1,161 @@
+package ru.azradio
+
+import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+data class LoadResult(val stations: List<Station>, val fromCache: Boolean)
+
+/**
+ * Каталог станций — открытая база Radio Browser (radio-browser.info).
+ * Списки кэшируются на диск, при отсутствии сети показывается последний сохранённый.
+ */
+class RadioRepository(context: Context) {
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    private val cacheDir = File(context.filesDir, "stations").apply { mkdirs() }
+
+    @Volatile private var hosts: List<String> = FALLBACK_HOSTS
+    @Volatile private var hostsCheckedAt = 0L
+
+    suspend fun stations(category: Category, russiaOnly: Boolean): LoadResult =
+        withContext(Dispatchers.IO) {
+            val key = (if (russiaOnly) "ru" else "world") + "_" +
+                category.tags.joinToString("-").ifEmpty { "all" }.replace(' ', '_')
+            val file = File(cacheDir, "$key.json")
+            try {
+                ensureHosts()
+                val tags = category.tags.ifEmpty { listOf("") }
+                val limit = if (tags.size > 1) 80 else 150
+                val lists = coroutineScope {
+                    tags.map { t -> async(Dispatchers.IO) { query(t, null, russiaOnly, limit) } }.awaitAll()
+                }
+                val merged = dedupe(lists.flatten().sortedByDescending { it.clicks })
+                if (merged.isNotEmpty()) writeCache(file, merged)
+                LoadResult(merged, false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val cached = readCache(file)
+                if (cached.isEmpty()) throw e
+                LoadResult(cached, true)
+            }
+        }
+
+    suspend fun search(text: String, russiaOnly: Boolean): List<Station> =
+        withContext(Dispatchers.IO) {
+            ensureHosts()
+            dedupe(query("", text, russiaOnly, 100))
+        }
+
+    private fun dedupe(list: List<Station>): List<Station> =
+        list.distinctBy { it.id }.distinctBy { it.name.lowercase() }
+
+    /** Блокирующий запрос; перебирает зеркала API, пока одно не ответит. */
+    private fun query(tag: String, name: String?, russiaOnly: Boolean, limit: Int): List<Station> {
+        var last: Exception? = null
+        for (host in hosts.take(4)) {
+            try {
+                val url = HttpUrl.Builder()
+                    .scheme("https").host(host)
+                    .addPathSegments("json/stations/search")
+                    .addQueryParameter("hidebroken", "true")
+                    .addQueryParameter("order", "clickcount")
+                    .addQueryParameter("reverse", "true")
+                    .addQueryParameter("limit", limit.toString())
+                    .apply {
+                        if (russiaOnly) addQueryParameter("countrycode", "RU")
+                        if (tag.isNotEmpty()) addQueryParameter("tag", tag)
+                        if (!name.isNullOrBlank()) addQueryParameter("name", name)
+                    }
+                    .build()
+                val req = Request.Builder().url(url).header("User-Agent", UA).build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    return parse(resp.body!!.string())
+                }
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw last ?: IOException("no hosts")
+    }
+
+    private fun parse(text: String): List<Station> {
+        val arr = JSONArray(text)
+        val out = ArrayList<Station>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val url = o.optString("url_resolved").ifBlank { o.optString("url") }
+            val name = o.optString("name").trim().replace(Regex("\\s+"), " ")
+            if (url.isBlank() || name.isBlank()) continue
+            out.add(
+                Station(
+                    id = o.optString("stationuuid"),
+                    name = name,
+                    url = url,
+                    logo = o.optString("favicon"),
+                    tags = o.optString("tags"),
+                    country = o.optString("countrycode"),
+                    bitrate = o.optInt("bitrate"),
+                    codec = o.optString("codec"),
+                    clicks = o.optInt("clickcount"),
+                )
+            )
+        }
+        return out
+    }
+
+    private fun ensureHosts() {
+        val now = System.currentTimeMillis()
+        if (now - hostsCheckedAt < 10 * 60_000L) return
+        hostsCheckedAt = now
+        try {
+            val req = Request.Builder()
+                .url("https://all.api.radio-browser.info/json/servers")
+                .header("User-Agent", UA).build()
+            client.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return
+                val arr = JSONArray(r.body!!.string())
+                val names = (0 until arr.length())
+                    .map { arr.getJSONObject(it).optString("name") }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .shuffled()
+                if (names.isNotEmpty()) hosts = names + FALLBACK_HOSTS.filterNot { it in names }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun writeCache(f: File, list: List<Station>) {
+        try { f.writeText(list.toJsonString()) } catch (_: Exception) { }
+    }
+
+    private fun readCache(f: File): List<Station> =
+        try { if (f.exists()) parseStations(f.readText()) else emptyList() } catch (_: Exception) { emptyList() }
+
+    companion object {
+        private const val UA = "Az_radio/1.0"
+        private val FALLBACK_HOSTS = listOf(
+            "de1.api.radio-browser.info",
+            "de2.api.radio-browser.info",
+            "fi1.api.radio-browser.info",
+        )
+    }
+}
