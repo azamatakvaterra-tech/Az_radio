@@ -25,7 +25,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = RadioRepository(app)
     private val prefs = Prefs(app)
 
-    var tab by mutableIntStateOf(2)
+    var tab by mutableIntStateOf(FIRST_CATEGORY_TAB)
         private set
     var loaded by mutableStateOf<List<Station>>(emptyList())
         private set
@@ -44,6 +44,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var favorites by mutableStateOf(prefs.favorites())
         private set
     var recents by mutableStateOf(prefs.recents())
+        private set
+    var customs by mutableStateOf(prefs.customs())
         private set
 
     var current by mutableStateOf<Station?>(null)
@@ -65,6 +67,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             query.isNotBlank() -> searchResults
             tab == 0 -> favorites
             tab == 1 -> recents
+            tab == 2 -> customs
             else -> loaded
         }
 
@@ -77,7 +80,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectTab(i: Int) {
         tab = i
-        if (i >= 2) load() else error = null
+        if (i >= FIRST_CATEGORY_TAB) load() else error = null
     }
 
     fun reload() {
@@ -86,11 +89,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun load() {
         loadJob?.cancel()
-        if (tab < 2) {
+        if (tab < FIRST_CATEGORY_TAB) {
             loading = false
             return
         }
-        val category = CATEGORIES[tab - 2]
+        val category = CATEGORIES[tab - FIRST_CATEGORY_TAB]
         loaded = repo.builtIn(category)
         offlineCache = false
         val g = ++gen
@@ -143,6 +146,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         russiaOnly = v
         prefs.russiaOnly = v
         reload()
+    }
+
+    // ---------- свои станции ----------
+
+    /** Добавляет станцию по прямой ссылке на поток. Возвращает false, если данные неверны. */
+    fun addCustom(name: String, url: String): Boolean {
+        val n = name.trim()
+        val u = url.trim()
+        if (n.isEmpty() || !(u.startsWith("http://") || u.startsWith("https://"))) return false
+        val s = Station(id = "custom-${System.currentTimeMillis()}", name = n, url = u)
+        customs = listOf(s) + customs
+        prefs.saveCustoms(customs)
+        query = ""
+        searchResults = emptyList()
+        tab = 2
+        error = null
+        return true
+    }
+
+    fun removeCustom(s: Station) {
+        customs = customs.filterNot { it.id == s.id }
+        prefs.saveCustoms(customs)
     }
 
     // ---------- избранное / недавние ----------

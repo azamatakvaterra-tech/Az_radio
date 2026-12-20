@@ -26,7 +26,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Search
@@ -42,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -95,6 +98,7 @@ fun AzRadioApp(vm: MainViewModel = viewModel()) {
 
     var searching by rememberSaveable { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showAdd by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -108,6 +112,9 @@ fun AzRadioApp(vm: MainViewModel = viewModel()) {
                     else Text("Az_radio", fontWeight = FontWeight.Bold)
                 },
                 actions = {
+                    IconButton(onClick = { showAdd = true }) {
+                        Icon(Icons.Filled.Add, contentDescription = "Добавить станцию")
+                    }
                     IconButton(onClick = {
                         if (searching) vm.onQuery("")
                         searching = !searching
@@ -133,9 +140,9 @@ fun AzRadioApp(vm: MainViewModel = viewModel()) {
             if (vm.loading && vm.visible.isNotEmpty()) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            if (vm.offlineCache && !searching && vm.tab >= 2) {
+            if (vm.offlineCache && !searching && vm.tab >= FIRST_CATEGORY_TAB) {
                 Text(
-                    "Онлайн-каталог недоступен — показаны встроенные станции",
+                    "Показан список из приложения (онлайн-обновление недоступно)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
@@ -146,6 +153,7 @@ fun AzRadioApp(vm: MainViewModel = viewModel()) {
     }
 
     if (showSettings) SettingsDialog(vm) { showSettings = false }
+    if (showAdd) AddStationDialog(vm) { showAdd = false }
 }
 
 @Composable
@@ -192,7 +200,7 @@ private fun StationList(vm: MainViewModel) {
             CircularProgressIndicator()
         }
 
-        list.isEmpty() && vm.error != null && (vm.tab >= 2 || vm.query.isNotBlank()) ->
+        list.isEmpty() && vm.error != null && (vm.tab >= FIRST_CATEGORY_TAB || vm.query.isNotBlank()) ->
             Column(
                 Modifier.fillMaxSize().padding(32.dp),
                 verticalArrangement = Arrangement.Center,
@@ -209,6 +217,7 @@ private fun StationList(vm: MainViewModel) {
                     vm.query.isNotBlank() -> "Ничего не найдено"
                     vm.tab == 0 -> "Здесь будут ваши любимые станции.\nНажмите ♡ рядом со станцией."
                     vm.tab == 1 -> "Здесь появятся станции, которые вы слушали."
+                    vm.tab == 2 -> "Нажмите + вверху и вставьте ссылку на поток станции."
                     else -> "Станции не найдены"
                 },
                 textAlign = TextAlign.Center,
@@ -223,7 +232,8 @@ private fun StationList(vm: MainViewModel) {
                     selected = vm.current?.id == s.id,
                     favorite = vm.isFavorite(s),
                     onClick = { vm.play(s) },
-                    onFavorite = { vm.toggleFavorite(s) }
+                    onFavorite = { vm.toggleFavorite(s) },
+                    onDelete = if (s.id.startsWith("custom-")) ({ vm.removeCustom(s) }) else null
                 )
             }
         }
@@ -237,6 +247,7 @@ private fun StationRow(
     favorite: Boolean,
     onClick: () -> Unit,
     onFavorite: () -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -259,6 +270,15 @@ private fun StationRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+        if (onDelete != null) {
+            IconButton(onClick = onDelete) {
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = "Удалить",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         IconButton(onClick = onFavorite) {
             Icon(
@@ -392,10 +412,53 @@ private fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                 Spacer(Modifier.height(16.dp))
                 Text(
                     "Az_radio — без рекламы, аккаунтов и сбора данных. " +
-                        "Каталог станций: radio-browser.info.",
+                        "Каталог станций: radio-browser.info.\nВерсия 1.4",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+    )
+}
+
+@Composable
+private fun AddStationDialog(vm: MainViewModel, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = { if (vm.addCustom(name, url)) onDismiss() else bad = true }) {
+                Text("Добавить")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        title = { Text("Своя станция") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; bad = false },
+                    singleLine = true,
+                    label = { Text("Название") }
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it; bad = false },
+                    singleLine = true,
+                    isError = bad,
+                    label = { Text("Ссылка на поток (http…)") }
+                )
+                if (bad) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Нужны название и ссылка, начинающаяся с http:// или https://",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
     )

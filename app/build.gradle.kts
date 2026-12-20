@@ -11,15 +11,24 @@ android {
         applicationId = "ru.azradio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 4
+        versionName = "1.4"
+    }
+
+    signingConfigs {
+        create("azradio") {
+            // Постоянный ключ: новые версии ставятся поверх старых без удаления.
+            storeFile = file("azradio.keystore")
+            storePassword = "azradio123"
+            keyAlias = "azradio"
+            keyPassword = "azradio123"
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Подпись отладочным ключом: APK ставится сразу, без своего keystore.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("azradio")
         }
     }
 

@@ -11,6 +11,7 @@ import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Callable
@@ -25,6 +26,22 @@ data class LoadResult(val stations: List<Station>, val fromCache: Boolean)
  * Списки кэшируются на диск, при отсутствии сети показывается последний сохранённый.
  */
 class RadioRepository(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    /** Список, скачанный при сборке приложения (assets/stations.json): название категории -> станции. */
+    private val bundled: Map<String, List<Station>> by lazy {
+        try {
+            val text = appContext.assets.open("stations.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val o = JSONObject(text)
+            o.keys().asSequence().associateWith { k ->
+                val arr = o.getJSONArray(k)
+                (0 until arr.length()).map { Station.fromJson(arr.getJSONObject(it)) }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -49,14 +66,14 @@ class RadioRepository(context: Context) {
                 val lists = coroutineScope {
                     tags.map { t -> async(Dispatchers.IO) { query(t, null, russiaOnly, limit) } }.awaitAll()
                 }
-                val merged = dedupe(builtinFor(category) + lists.flatten().sortedByDescending { it.clicks })
+                val merged = dedupe(builtIn(category) + lists.flatten().sortedByDescending { it.clicks })
                 if (merged.isNotEmpty()) writeCache(file, merged)
                 LoadResult(merged, false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val cached = readCache(file)
-                val builtin = builtinFor(category)
+                val builtin = builtIn(category)
                 when {
                     cached.isNotEmpty() -> LoadResult(cached, true)
                     builtin.isNotEmpty() -> LoadResult(builtin, true)
@@ -65,11 +82,17 @@ class RadioRepository(context: Context) {
             }
         }
 
-    fun builtIn(category: Category): List<Station> = builtinFor(category)
+    /** Станции без сети: сначала скачанные при сборке, если их нет — встроенные вручную. */
+    fun builtIn(category: Category): List<Station> {
+        val b = bundled[category.title].orEmpty()
+        return if (b.isNotEmpty()) b else builtinFor(category)
+    }
+
+    private fun allLocal(): List<Station> = bundled.values.flatten() + BUILTIN
 
     suspend fun search(text: String, russiaOnly: Boolean): List<Station> =
         withContext(Dispatchers.IO) {
-            val local = BUILTIN.filter { it.name.contains(text, ignoreCase = true) }
+            val local = allLocal().filter { it.name.contains(text, ignoreCase = true) }.distinctBy { it.id }.take(50)
             try {
                 ensureHosts()
                 dedupe(local + query("", text, russiaOnly, 60))

@@ -78,8 +78,10 @@ val CATEGORIES = listOf(
     Category("Народная", listOf("folk", "ethnic")),
 )
 
-/** Вкладки: 0 — избранное, 1 — недавние, дальше категории. */
-val TABS: List<String> = listOf("★ Избранное", "Недавние") + CATEGORIES.map { it.title }
+/** Вкладки: 0 — избранное, 1 — недавние, 2 — мои станции, дальше категории. */
+const val FIRST_CATEGORY_TAB = 3
+
+val TABS: List<String> = listOf("★ Избранное", "Недавние", "Мои") + CATEGORIES.map { it.title }
 
 private val TAG_RU = mapOf(
     "pop" to "Поп", "rock" to "Рок", "chanson" to "Шансон", "russian" to "Русская",

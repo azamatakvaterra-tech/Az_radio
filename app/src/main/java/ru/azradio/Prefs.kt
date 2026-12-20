@@ -11,6 +11,9 @@ class Prefs(context: Context) {
     fun recents(): List<Station> = parseStations(sp.getString("recent", "") ?: "")
     fun saveRecents(list: List<Station>) = sp.edit().putString("recent", list.toJsonString()).apply()
 
+    fun customs(): List<Station> = parseStations(sp.getString("custom", "") ?: "")
+    fun saveCustoms(list: List<Station>) = sp.edit().putString("custom", list.toJsonString()).apply()
+
     var russiaOnly: Boolean
         get() = sp.getBoolean("ru_only", true)
         set(v) = sp.edit().putBoolean("ru_only", v).apply()
