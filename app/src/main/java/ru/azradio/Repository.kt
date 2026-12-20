@@ -28,8 +28,8 @@ class RadioRepository(context: Context) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .callTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .build()
 
     private val cacheDir = File(context.filesDir, "stations").apply { mkdirs() }
@@ -45,26 +45,40 @@ class RadioRepository(context: Context) {
             try {
                 ensureHosts()
                 val tags = category.tags.ifEmpty { listOf("") }
-                val limit = if (tags.size > 1) 80 else 150
+                val limit = 60
                 val lists = coroutineScope {
                     tags.map { t -> async(Dispatchers.IO) { query(t, null, russiaOnly, limit) } }.awaitAll()
                 }
-                val merged = dedupe(lists.flatten().sortedByDescending { it.clicks })
+                val merged = dedupe(builtinFor(category) + lists.flatten().sortedByDescending { it.clicks })
                 if (merged.isNotEmpty()) writeCache(file, merged)
                 LoadResult(merged, false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val cached = readCache(file)
-                if (cached.isEmpty()) throw e
-                LoadResult(cached, true)
+                val builtin = builtinFor(category)
+                when {
+                    cached.isNotEmpty() -> LoadResult(cached, true)
+                    builtin.isNotEmpty() -> LoadResult(builtin, true)
+                    else -> throw e
+                }
             }
         }
 
+    fun builtIn(category: Category): List<Station> = builtinFor(category)
+
     suspend fun search(text: String, russiaOnly: Boolean): List<Station> =
         withContext(Dispatchers.IO) {
-            ensureHosts()
-            dedupe(query("", text, russiaOnly, 100))
+            val local = BUILTIN.filter { it.name.contains(text, ignoreCase = true) }
+            try {
+                ensureHosts()
+                dedupe(local + query("", text, russiaOnly, 60))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (local.isEmpty()) throw e
+                local
+            }
         }
 
     private fun dedupe(list: List<Station>): List<Station> =

@@ -91,6 +91,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val category = CATEGORIES[tab - 2]
+        loaded = repo.builtIn(category)
+        offlineCache = false
         val g = ++gen
         loadJob = viewModelScope.launch {
             loading = true

@@ -90,5 +90,42 @@ private val TAG_RU = mapOf(
     "retro" to "Ретро", "oldies" to "Ретро", "80s" to "80-е", "90s" to "90-е",
     "chillout" to "Чилаут", "lounge" to "Лаунж", "ambient" to "Эмбиент",
     "folk" to "Фолк", "ethnic" to "Этно", "kids" to "Детские", "children" to "Детские",
-    "hits" to "Хиты", "top 40" to "Топ-40", "love" to "О любви",
+    "hits" to "Хиты", "top 40" to "Топ-40", "love" to "О любви", "culture" to "Культура",
+    "eclectic" to "Разное", "downtempo" to "Даунтемпо",
 )
+
+
+private fun b(slug: String, name: String, url: String, tags: String, kbps: Int, country: String = "RU") =
+    Station(
+        id = "builtin-$slug", name = name, url = url, tags = tags,
+        country = country, bitrate = kbps, clicks = 1_000_000
+    )
+
+/** Встроенные станции: работают без внешнего каталога (адреса российских серверов + несколько международных). */
+val BUILTIN: List<Station> = listOf(
+    b("europaplus", "Европа Плюс", "https://ep128.hostingradio.ru:8030/ep128", "pop,hits", 128),
+    b("rusradio", "Русское радио", "https://rusradio.hostingradio.ru/rusradio128.mp3", "pop,russian", 128),
+    b("hitfm", "Хит FM", "https://hitfm.hostingradio.ru/hitfm96.aacp", "pop,hits", 96),
+    b("dfm", "DFM", "https://dfm.hostingradio.ru/dfm96.aacp", "dance,electronic", 96),
+    b("record", "Радио Рекорд", "https://radiorecord.hostingradio.ru/rr_main96.aacp", "dance,electronic", 96),
+    b("nashe", "Наше Радио", "https://nashe1.hostingradio.ru/nashe-128.mp3", "rock,russian", 128),
+    b("retrofm", "Ретро FM", "https://retroserver.streamr.ru:8043/retro128", "retro,oldies", 128),
+    b("chanson", "Радио Шансон", "https://chanson.hostingradio.ru:8041/chanson128.mp3", "chanson,russian", 128),
+    b("vestifm", "Вести FM", "https://icecast.vgtrk.cdnvideo.ru/vestifm_mp3_192kbps", "news,talk", 192),
+    b("rr", "Радио России", "https://icecast.vgtrk.cdnvideo.ru/rr_mp3_192kbps", "news,talk", 192),
+    b("mayak", "Маяк", "https://icecast.vgtrk.cdnvideo.ru/mayak_mp3_192kbps", "news,talk", 192),
+    b("kultura", "Радио Культура", "https://icecast.vgtrk.cdnvideo.ru/kultura_mp3_192kbps", "culture,classical", 192),
+    b("orfey", "Орфей", "https://orfeyfm.hostingradio.ru:8033/orfeyfm128.mp3", "classical", 128),
+    b("groovesalad", "SomaFM Groove Salad", "https://ice1.somafm.com/groovesalad-128-mp3", "chillout,ambient", 128, "US"),
+    b("secretagent", "SomaFM Secret Agent", "https://ice1.somafm.com/secretagent-128-mp3", "lounge,chillout", 128, "US"),
+    b("sonicuniverse", "SomaFM Sonic Universe", "https://ice1.somafm.com/sonicuniverse-128-mp3", "jazz", 128, "US"),
+    b("beatblender", "SomaFM Beat Blender", "https://ice1.somafm.com/beatblender-128-mp3", "electronic,dance", 128, "US"),
+    b("paradise", "Radio Paradise", "https://stream.radioparadise.com/mp3-128", "rock,eclectic", 128, "US"),
+)
+
+fun builtinFor(category: Category): List<Station> =
+    if (category.tags.isEmpty()) BUILTIN
+    else BUILTIN.filter { s ->
+        val t = s.tags.split(',').map { it.trim() }
+        category.tags.any { it in t }
+    }

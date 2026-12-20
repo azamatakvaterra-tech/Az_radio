@@ -135,7 +135,7 @@ fun AzRadioApp(vm: MainViewModel = viewModel()) {
             }
             if (vm.offlineCache && !searching && vm.tab >= 2) {
                 Text(
-                    "Нет сети — показан сохранённый список",
+                    "Онлайн-каталог недоступен — показаны встроенные станции",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
