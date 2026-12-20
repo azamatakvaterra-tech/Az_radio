@@ -13,6 +13,9 @@ import okhttp3.Request
 import org.json.JSONArray
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 data class LoadResult(val stations: List<Station>, val fromCache: Boolean)
@@ -24,8 +27,9 @@ data class LoadResult(val stations: List<Station>, val fromCache: Boolean)
 class RadioRepository(context: Context) {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private val cacheDir = File(context.filesDir, "stations").apply { mkdirs() }
@@ -66,34 +70,47 @@ class RadioRepository(context: Context) {
     private fun dedupe(list: List<Station>): List<Station> =
         list.distinctBy { it.id }.distinctBy { it.name.lowercase() }
 
-    /** Блокирующий запрос; перебирает зеркала API, пока одно не ответит. */
+    /** Блокирующий запрос: опрашивает несколько зеркал параллельно, берёт первый успешный ответ. */
     private fun query(tag: String, name: String?, russiaOnly: Boolean, limit: Int): List<Station> {
-        var last: Exception? = null
-        for (host in hosts.take(4)) {
-            try {
-                val url = HttpUrl.Builder()
-                    .scheme("https").host(host)
-                    .addPathSegments("json/stations/search")
-                    .addQueryParameter("hidebroken", "true")
-                    .addQueryParameter("order", "clickcount")
-                    .addQueryParameter("reverse", "true")
-                    .addQueryParameter("limit", limit.toString())
-                    .apply {
-                        if (russiaOnly) addQueryParameter("countrycode", "RU")
-                        if (tag.isNotEmpty()) addQueryParameter("tag", tag)
-                        if (!name.isNullOrBlank()) addQueryParameter("name", name)
-                    }
-                    .build()
-                val req = Request.Builder().url(url).header("User-Agent", UA).build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-                    return parse(resp.body!!.string())
-                }
-            } catch (e: Exception) {
-                last = e
+        val candidates = hosts.take(3)
+        val pool = Executors.newFixedThreadPool(candidates.size)
+        try {
+            val tasks = candidates.map { host ->
+                Callable { fetch(host, tag, name, russiaOnly, limit) }
             }
+            return pool.invokeAny(tasks)
+        } catch (e: ExecutionException) {
+            val c = e.cause
+            throw IOException(c?.message ?: c?.javaClass?.simpleName ?: "ошибка сети")
+        } finally {
+            pool.shutdownNow()
         }
-        throw last ?: IOException("no hosts")
+    }
+
+    private fun fetch(host: String, tag: String, name: String?, russiaOnly: Boolean, limit: Int): List<Station> {
+        try {
+            val url = HttpUrl.Builder()
+                .scheme("https").host(host)
+                .addPathSegments("json/stations/search")
+                .addQueryParameter("hidebroken", "true")
+                .addQueryParameter("order", "clickcount")
+                .addQueryParameter("reverse", "true")
+                .addQueryParameter("limit", limit.toString())
+                .apply {
+                    if (russiaOnly) addQueryParameter("countrycode", "RU")
+                    if (tag.isNotEmpty()) addQueryParameter("tag", tag)
+                    if (!name.isNullOrBlank()) addQueryParameter("name", name)
+                }
+                .build()
+            val req = Request.Builder().url(url).header("User-Agent", UA).build()
+            val body = client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                resp.body!!.string()
+            }
+            return parse(body)
+        } catch (e: Exception) {
+            throw IOException("$host: ${e.javaClass.simpleName} ${e.message ?: ""}".trim())
+        }
     }
 
     private fun parse(text: String): List<Station> {
@@ -129,7 +146,7 @@ class RadioRepository(context: Context) {
             val req = Request.Builder()
                 .url("https://all.api.radio-browser.info/json/servers")
                 .header("User-Agent", UA).build()
-            client.newCall(req).execute().use { r ->
+            client.newBuilder().callTimeout(4, TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return
                 val arr = JSONArray(r.body!!.string())
                 val names = (0 until arr.length())

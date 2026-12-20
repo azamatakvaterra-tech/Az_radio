@@ -103,7 +103,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 loaded = emptyList()
-                error = "Не удалось загрузить станции. Проверьте подключение к интернету."
+                error = "Не удалось загрузить станции.\n${e.message ?: e.javaClass.simpleName}"
             } finally {
                 if (g == gen) loading = false
             }
@@ -130,7 +130,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 searchResults = emptyList()
-                error = "Поиск недоступен. Проверьте подключение к интернету."
+                error = "Поиск недоступен.\n${e.message ?: e.javaClass.simpleName}"
             } finally {
                 if (g == gen) loading = false
             }
