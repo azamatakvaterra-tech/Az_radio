@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Download popular Russian stations
+        run: python3 tools/fetch_stations.py || true
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
